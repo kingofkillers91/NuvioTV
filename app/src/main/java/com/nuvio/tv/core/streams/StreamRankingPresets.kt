@@ -8,7 +8,9 @@ import kotlinx.serialization.Serializable
     val preset: StreamRankingPreset = StreamRankingPreset.ORIGINAL,
     val custom: StreamRankingProfile? = null,
     /** A quick preference for built-in presets; custom profiles keep their own language priorities. */
-    val preferredLanguage: String = ""
+    val preferredLanguage: String = "",
+    /** Demote releases whose named non-Atmos audio this device cannot output. Built-in presets only. */
+    val preferPlayableAudio: Boolean = true
 ) {
     fun validate() {
         custom?.validate()
@@ -19,9 +21,11 @@ import kotlinx.serialization.Serializable
         StreamRankingPreset.ORIGINAL -> null
         StreamRankingPreset.CUSTOM -> custom
         else -> StreamRankingPresets.profile(preset).let { profile ->
-            if (preferredLanguage.isEmpty()) profile else profile.copy(
+            val playable = if (preferPlayableAudio) profile else profile.copy(
+                rules = profile.rules.filterNot { it.unplayableAudio })
+            if (preferredLanguage.isEmpty()) playable else playable.copy(
                 preferredLanguages = listOf(preferredLanguage),
-                sort = listOf(StreamRankingSort(StreamRankingKey.LANGUAGE)) + profile.sort.filter { it.key != StreamRankingKey.LANGUAGE }
+                sort = listOf(StreamRankingSort(StreamRankingKey.LANGUAGE)) + playable.sort.filter { it.key != StreamRankingKey.LANGUAGE }
             )
         }
     }
@@ -61,6 +65,8 @@ object StreamRankingPresets {
             StreamRankingCondition(StreamRankingField.TITLE, StreamRankingOperator.MATCHES, "(?:^|[ ._-])(?:repack[0-9]*|proper[0-9]*)(?:$|[ ._-])"))),
         StreamRankingRule("Hybrid HDR / Dolby Vision", score = 10, conditions = listOf(condition(StreamRankingField.VISUAL, "HDR_DV"))),
         StreamRankingRule("Lossless / immersive audio", score = 10, conditions = listOf(condition(StreamRankingField.AUDIO, "ATMOS,TRUEHD,DTS_HD"))),
+        // Device-aware: matches only when every named non-Atmos format is undecodable here (see StreamRankingEngine.rank).
+        StreamRankingRule("Prefer playable audio", score = -1000, unplayableAudio = true),
         StreamRankingRule("Upscale / AI label", score = -500, conditions = listOf(
             StreamRankingCondition(StreamRankingField.TITLE, StreamRankingOperator.MATCHES, upscalePattern)))
     )

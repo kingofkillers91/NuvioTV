@@ -6,6 +6,7 @@ import com.nuvio.tv.R
 import com.nuvio.tv.core.debrid.DebridStreamFormatter
 import com.nuvio.tv.core.network.NetworkResult
 import com.nuvio.tv.core.plugin.absoluteAnimeEpisodeNumber
+import com.nuvio.tv.core.streams.AndroidDeviceAudioCapabilities
 import com.nuvio.tv.core.streams.StreamRankingProfile
 import com.nuvio.tv.core.tmdb.TmdbService
 import com.nuvio.tv.core.util.parseRuntimeMinutes
@@ -476,7 +477,8 @@ class BuiltInUsenetService @Inject constructor(
                 val listed = ofSeries(releases)
                 return NewznabProtocol.arrange(
                     if (config.hideDuplicates) NewznabProtocol.withoutDuplicates(listed, config, seasonEpisodes = seasonCounts(), series = series) else listed, config,
-                    seasonEpisodes = seasonCounts(), series = series) { ranks[it.nzbUrl] ?: 1 }
+                    seasonEpisodes = seasonCounts(), series = series,
+                    undecodableAudioFormats = context?.let { AndroidDeviceAudioCapabilities.capture(it).undecodableFormats() } ?: emptySet()) { ranks[it.nzbUrl] ?: 1 }
             }
             val enabled = config.indexers.filter { it.enabled }
             // Every indexer is searched at once unless the user chose priority fallback: then equal

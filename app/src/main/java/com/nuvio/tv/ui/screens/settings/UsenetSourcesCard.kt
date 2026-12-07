@@ -181,6 +181,11 @@ internal fun UsenetSourcesCard(
                     subtitle = stringResource(R.string.usenet_ranking_language_hint),
                     value = languageOptions.firstOrNull { it.value == configuration.ranking.preferredLanguage }?.title,
                     onClick = { picker = "rankingLanguage" })
+                SettingsToggleRow(title = stringResource(R.string.usenet_ranking_prefer_playable_audio),
+                    subtitle = stringResource(R.string.usenet_ranking_prefer_playable_audio_hint),
+                    checked = configuration.ranking.preferPlayableAudio,
+                    onToggle = { update(configuration.copy(ranking = configuration.ranking.copy(
+                        preferPlayableAudio = !configuration.ranking.preferPlayableAudio))) })
             }
             if (setUpFromPhone != null) SettingsActionRow(title = stringResource(R.string.usenet_ranking_phone),
                 subtitle = stringResource(R.string.usenet_ranking_phone_desc),

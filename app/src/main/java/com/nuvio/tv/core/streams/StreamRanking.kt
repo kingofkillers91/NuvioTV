@@ -101,12 +101,19 @@ data class StreamRankingProfile(
     val matchAny: Boolean = false,
     val conditions: List<StreamRankingCondition> = emptyList(),
     /** Filters are only applied if this many candidates would remain; 0 means a strict filter. */
-    val minimumRemaining: Int = 0
+    val minimumRemaining: Int = 0,
+    /**
+     * Matches by device audio capability instead of [conditions]: a candidate matches when every
+     * non-Atmos audio format it names is undecodable on this device. Needs no conditions.
+     */
+    val unplayableAudio: Boolean = false
 ) {
     fun validate() {
         require(name.isNotBlank() && name.length <= 80) { "Each rule needs a name of at most 80 characters" }
         require(score in -10000..10000) { "Rule scores must be between -10000 and 10000" }
-        require(conditions.size in 1..8) { "Each rule needs 1–8 conditions" }
+        require(if (unplayableAudio) conditions.size <= 8 else conditions.size in 1..8) {
+            "Each rule needs 1–8 conditions"
+        }
         require(minimumRemaining in 0..200) { "Minimum remaining results must be between 0 and 200" }
         conditions.forEach { it.validate() }
     }
@@ -166,7 +173,10 @@ private object StreamReleaseParser {
     private val atmos = token("atmos")
     private val trueHd = token("true[ ._-]?hd")
     private val dtsHd = token("dts[ ._-]?(?:hd|x)")
+    private val dtsUhd = token("dts[ ._-]?uhd")
+    private val dts = token("dts")
     private val ddp = token("ddp|e[ ._-]?ac3|dd\\+")
+    private val ac3 = token("ac3")
     private val aac = token("aac")
     private val group = pattern("-((?:D-Z0N3)|[a-z0-9][a-z0-9._]{1,31})\\z")
     private val animeGroup = pattern("^\\[([a-z][a-z0-9 _-]{1,30})\\]")
@@ -211,8 +221,12 @@ private object StreamReleaseParser {
         val audio = buildSet {
             if (atmos.has(text)) add("ATMOS")
             if (trueHd.has(text)) add("TRUEHD")
-            if (dtsHd.has(text)) add("DTS_HD")
-            if (ddp.has(text)) add("DDP")
+            when {
+                dtsUhd.has(text) -> add("DTS_UHD")
+                dtsHd.has(text) -> add("DTS_HD")
+                dts.has(text) -> add("DTS")
+            }
+            if (ddp.has(text)) add("DDP") else if (ac3.has(text)) add("AC3")
             if (aac.has(text)) add("AAC")
         }
         val suffix = group.matcher(text)
@@ -226,6 +240,19 @@ private object StreamReleaseParser {
             codec = when { hevc.has(text) -> "HEVC"; av1.has(text) -> "AV1"; avc.has(text) -> "AVC"; else -> "UNKNOWN" },
             visual = visual, audio = audio, group = releaseGroup)
     }
+}
+
+/**
+ * The device playability rule, pure so it is unit-testable without Android: a stream is demoted
+ * when it names at least one known non-Atmos audio format and every such format is undecodable
+ * on this device. Atmos alone never triggers it (Atmos rides on DD+ or TrueHD), and a stream
+ * naming no known format, or only unknown ones, is always kept.
+ */
+fun shouldDemoteUnplayableAudio(audioFormats: Set<String>, undecodableFormats: Set<String>): Boolean {
+    val named = DeviceAudioFormats.normalizeAll(audioFormats)
+    if (named.isEmpty()) return false
+    val undecodable = DeviceAudioFormats.normalizeAll(undecodableFormats)
+    return named.all { it in undecodable }
 }
 
 /** [indexerOrder] is the indexer's priority, lowest first; indexers of equal priority tie. */
@@ -281,7 +308,9 @@ class StreamRankingEngine(val profile: StreamRankingProfile) {
     }
     private class Rule(val source: StreamRankingRule) {
         private val conditions = source.conditions.map(::Condition)
-        fun matches(facts: StreamRankingFacts, now: Long) = if (source.matchAny) conditions.any { it.matches(facts, now) }
+        fun matches(facts: StreamRankingFacts, now: Long, undecodableAudioFormats: Set<String> = emptySet()) =
+            if (source.unplayableAudio) shouldDemoteUnplayableAudio(facts.audio, undecodableAudioFormats)
+            else if (source.matchAny) conditions.any { it.matches(facts, now) }
             else conditions.all { it.matches(facts, now) }
     }
     init { profile.validate() }
@@ -289,18 +318,19 @@ class StreamRankingEngine(val profile: StreamRankingProfile) {
     private val scoring = rules.filter { it.source.action == StreamRankingAction.BOOST }
     private val filtering = rules.filter { it.source.action != StreamRankingAction.BOOST }
 
-    fun <T> rank(candidates: List<StreamRankingCandidate<T>>, now: Long = System.currentTimeMillis()): List<StreamRankingResult<T>> {
+    fun <T> rank(candidates: List<StreamRankingCandidate<T>>, now: Long = System.currentTimeMillis(),
+        undecodableAudioFormats: Set<String> = emptySet()): List<StreamRankingResult<T>> {
         var accepted = candidates
         for (rule in filtering) {
             val filtered = accepted.filter {
-                rule.matches(it.facts, now) == (rule.source.action == StreamRankingAction.REQUIRE)
+                rule.matches(it.facts, now, undecodableAudioFormats) == (rule.source.action == StreamRankingAction.REQUIRE)
             }
             if (rule.source.minimumRemaining == 0 || filtered.count { it.reliability < 2 } >= rule.source.minimumRemaining) accepted = filtered
         }
         data class Ranked<T>(val result: StreamRankingResult<T>, val keys: Map<StreamRankingKey, Double?>)
         val ranked = accepted.map { candidate ->
             val facts = candidate.facts
-            val matching = scoring.filter { it.matches(facts, now) }
+            val matching = scoring.filter { it.matches(facts, now, undecodableAudioFormats) }
             val score = matching.sumOf { it.source.score }
             val tier = profile.tierOf(facts)
             val language = profile.preferredLanguages.indexOfFirst { it in facts.languages }
