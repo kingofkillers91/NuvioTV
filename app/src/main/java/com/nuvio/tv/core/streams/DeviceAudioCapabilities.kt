@@ -5,6 +5,7 @@ import android.media.AudioManager
 import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.os.Build
+import android.provider.Settings
 import androidx.media3.common.AudioAttributes as Media3AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.exoplayer.audio.AudioCapabilities
@@ -26,6 +27,14 @@ object DeviceAudioFormats {
     const val FLAC = "FLAC"
 
     val KNOWN_NON_ATMOS: Set<String> = setOf(AC3, EAC3, DTS, DTS_HD, DTS_UHD, TRUEHD)
+
+    /**
+     * Formats Nuvio's bundled mpv/ffmpeg decodes in software. This matters where hardware
+     * has neither passthrough nor a decoder — e.g. a Fire TV (no DTS/TrueHD codec at all)
+     * feeding a soundbar with no DTS: mpv still decodes DTS/TrueHD to PCM, so the stream
+     * is not silent. Software decoding is part of the app, not the device platform.
+     */
+    val FFMPEG_SOFTWARE_DECODABLE: Set<String> = setOf(AC3, EAC3, DTS, DTS_HD, DTS_UHD, TRUEHD, AAC, FLAC)
 
     /** The known non-Atmos format [format] names, or null for Atmos and anything unknown. */
     fun normalize(format: String): String? = when (
@@ -50,6 +59,9 @@ object DeviceAudioFormats {
  * A format is playable when hardware passthrough handles it OR a decoder exists for it:
  * Nuvio plays through mpv with its own ffmpeg, so either path produces sound.
  * Pure data; [AndroidDeviceAudioCapabilities] fills it on a real device.
+ * The per-format flags mean hardware passthrough or a platform codec; [softwareDecodableFormats]
+ * is the bundled mpv/ffmpeg path. A format is playable if either route works — silent only
+ * when neither passthrough nor any decoder (hardware codec or ffmpeg) exists.
  */
 data class DeviceAudioCapabilities(
     val ac3: Boolean = false,
@@ -59,18 +71,24 @@ data class DeviceAudioCapabilities(
     val dtsUhd: Boolean = false,
     val trueHd: Boolean = false,
     val aac: Boolean = false,
-    val flac: Boolean = false
+    val flac: Boolean = false,
+    /** Formats the bundled mpv/ffmpeg decodes in software, even with no hardware support. */
+    val softwareDecodableFormats: Set<String> = emptySet()
 ) {
-    fun isPlayable(format: String): Boolean = when (DeviceAudioFormats.normalize(format)) {
-        DeviceAudioFormats.AC3 -> ac3
-        DeviceAudioFormats.EAC3 -> eac3
-        DeviceAudioFormats.DTS -> dts
-        DeviceAudioFormats.DTS_HD -> dtsHd
-        DeviceAudioFormats.DTS_UHD -> dtsUhd
-        DeviceAudioFormats.TRUEHD -> trueHd
-        DeviceAudioFormats.AAC -> aac
-        DeviceAudioFormats.FLAC -> flac
-        else -> true // Atmos alone and unknown tags never block playback here.
+    fun isPlayable(format: String): Boolean {
+        val normalized = DeviceAudioFormats.normalize(format) ?: return true
+        if (normalized in DeviceAudioFormats.normalizeAll(softwareDecodableFormats)) return true
+        return when (normalized) {
+            DeviceAudioFormats.AC3 -> ac3
+            DeviceAudioFormats.EAC3 -> eac3
+            DeviceAudioFormats.DTS -> dts
+            DeviceAudioFormats.DTS_HD -> dtsHd
+            DeviceAudioFormats.DTS_UHD -> dtsUhd
+            DeviceAudioFormats.TRUEHD -> trueHd
+            DeviceAudioFormats.AAC -> aac
+            DeviceAudioFormats.FLAC -> flac
+            else -> true // Atmos alone and unknown tags never block playback here.
+        }
     }
 
     /** Known non-Atmos formats the device can neither pass through nor decode. */
@@ -87,7 +105,13 @@ object AndroidDeviceAudioCapabilities {
     }
 
     private fun probe(context: Context): DeviceAudioCapabilities {
-        val passthrough = passthroughEncodings(context)
+        // Fire OS evidence: on sets like the AFTANNA0, encoded_surround_output=0 and
+        // firetv_hdmi_dolby_passthrough_available=0 mean nothing is bitstreamed to the
+        // soundbar; the TV/mpv decode to PCM instead. Explicit evidence that encoded
+        // output is off drops passthrough claims below — software decoding still counts.
+        // Absent keys (non-Fire devices) leave the probed passthrough untouched.
+        val fireOs = FireOsAudioSettingsReader.read(context)
+        val passthrough = if (fireOs.encodedSurroundOutput == false) emptySet() else passthroughEncodings(context)
         fun playable(encoding: Int, mime: String) =
             encoding in passthrough || hasDecoder(mime)
 
@@ -99,7 +123,10 @@ object AndroidDeviceAudioCapabilities {
             dtsUhd = C.ENCODING_DTS_UHD_P2 in passthrough,
             trueHd = playable(C.ENCODING_DOLBY_TRUEHD, MIME_TRUEHD),
             aac = hasDecoder("audio/mp4a-latm") || hasDecoder("audio/aac"),
-            flac = hasDecoder("audio/flac")
+            flac = hasDecoder("audio/flac"),
+            // mpv/ffmpeg software decoding: DTS/TrueHD still produce sound on this
+            // hardware class even with no platform decoder and no passthrough.
+            softwareDecodableFormats = DeviceAudioFormats.FFMPEG_SOFTWARE_DECODABLE
         )
     }
 
@@ -144,6 +171,43 @@ object AndroidDeviceAudioCapabilities {
     private const val MIME_DTS = "audio/vnd.dts"
     private const val MIME_DTS_HD = "audio/vnd.dts.hd"
     private const val MIME_TRUEHD = "audio/true-hd"
+}
+
+/**
+ * Optional Fire OS surround evidence from Settings.Global. Absent/unparseable keys stay
+ * null (plain Android TVs have none of these), so callers must treat null as "unknown"
+ * and fall back to the standard probes — never crash, never block on missing keys.
+ * On the AFTANNA0 these read passthrough unavailable=0, encoded_surround_output=0,
+ * external_surround_sound_enabled=1: the bar gets PCM, and mpv decodes the rest.
+ */
+data class FireOsAudioSettings(
+    val dolbyPassthroughAvailable: Boolean? = null,
+    val encodedSurroundOutput: Boolean? = null,
+    val externalSurroundEnabled: Boolean? = null,
+    val surroundSoundSupported: Boolean? = null
+)
+
+object FireOsAudioSettingsReader {
+    fun read(context: Context): FireOsAudioSettings {
+        fun flag(key: String): Boolean? = runCatching {
+            when (Settings.Global.getString(context.contentResolver, key)?.trim()?.lowercase(Locale.ROOT)) {
+                "1", "true" -> true
+                "0", "false" -> false
+                else -> null
+            }
+        }.getOrNull()
+        return FireOsAudioSettings(
+            dolbyPassthroughAvailable = flag(KEY_DOLBY_PASSTHROUGH_AVAILABLE),
+            encodedSurroundOutput = flag(KEY_ENCODED_SURROUND_OUTPUT),
+            externalSurroundEnabled = flag(KEY_EXTERNAL_SURROUND_ENABLED),
+            surroundSoundSupported = flag(KEY_SURROUND_SOUND_SUPPORTED)
+        )
+    }
+
+    const val KEY_DOLBY_PASSTHROUGH_AVAILABLE = "firetv_hdmi_dolby_passthrough_available"
+    const val KEY_ENCODED_SURROUND_OUTPUT = "encoded_surround_output"
+    const val KEY_EXTERNAL_SURROUND_ENABLED = "external_surround_sound_enabled"
+    const val KEY_SURROUND_SOUND_SUPPORTED = "surround_sound_supported"
 }
 
 /** Full device probe for [isFullyCompatible]: audio (cached), display panel, video decoders. */

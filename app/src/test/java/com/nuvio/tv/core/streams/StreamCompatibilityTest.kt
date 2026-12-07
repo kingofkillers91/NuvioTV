@@ -41,6 +41,11 @@ class StreamCompatibilityTest {
         assertTrue(isFullyCompatible(facts("Film.2024.1080p.WEB-DL.x264.DTS-GRP"), withDts))
     }
 
+    @Test fun `DTS with only a software decoder still badges when video passes`() {
+        val softwareOnly = caps(audio = DeviceAudioCapabilities(softwareDecodableFormats = setOf("DTS")))
+        assertTrue(isFullyCompatible(facts("Film.2024.1080p.WEB-DL.x264.DTS-GRP"), softwareOnly))
+    }
+
     @Test fun `HDR10+ on an HDR10-only panel is not compatible`() {
         val hdr10Only = caps(hdrTypes = setOf(DeviceHdrTypes.HDR10))
         assertFalse(isFullyCompatible(facts("Film.2024.1080p.WEB-DL.HDR10+.HEVC.AAC-GRP"), hdr10Only))

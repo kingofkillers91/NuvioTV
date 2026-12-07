@@ -41,6 +41,19 @@ class DeviceAudioCapabilitiesTest {
         assertTrue(shouldDemoteUnplayableAudio(setOf("dts-hd"), setOf("DTS_HD")))
     }
 
+    @Test fun `DTS with no hardware decoder but a software decoder is not silent`() {
+        val caps = DeviceAudioCapabilities(softwareDecodableFormats = setOf("DTS"))
+        assertFalse(caps.dts)
+        assertTrue(caps.isPlayable("DTS"))
+        assertFalse(shouldDemoteUnplayableAudio(setOf("DTS"), caps.undecodableFormats()))
+    }
+
+    @Test fun `TrueHD with no passthrough and no software decoder is silent`() {
+        val caps = DeviceAudioCapabilities()
+        assertFalse(caps.isPlayable("TRUEHD"))
+        assertTrue(shouldDemoteUnplayableAudio(setOf("TRUEHD"), caps.undecodableFormats()))
+    }
+
     @Test fun `capabilities report undecodable formats and never block Atmos`() {
         val caps = DeviceAudioCapabilities(eac3 = true, dts = true)
         assertEquals(setOf("AC3", "DTS_HD", "DTS_UHD", "TRUEHD"), caps.undecodableFormats())

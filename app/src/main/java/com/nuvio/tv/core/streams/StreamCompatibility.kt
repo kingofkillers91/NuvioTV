@@ -52,8 +52,11 @@ fun isFullyCompatible(facts: StreamRankingFacts, caps: DeviceCapabilities): Bool
         else caps.display.currentHeightPixels
     if (facts.resolution <= 0 || panelHeight <= 0 || facts.resolution > panelHeight) return false
 
-    // Audio: every named format must be decodable (passthrough or decoder). Atmos rides
+    // Audio: every named format must be decodable (passthrough, platform codec, or the
+    // bundled mpv/ffmpeg software decoder — on a Fire TV feeding a DTS-less soundbar,
+    // DTS/TrueHD still sound via software, so audio rarely disqualifies). Atmos rides
     // on its DD+/TrueHD carrier, so Atmos alone never disqualifies; unknown tags do.
+    // In practice the video checks below are what decide the badge.
     val audioOk = facts.audio.all { token ->
         token.equals("ATMOS", ignoreCase = true) ||
             (DeviceAudioFormats.normalize(token) != null && caps.audio.isPlayable(token))
