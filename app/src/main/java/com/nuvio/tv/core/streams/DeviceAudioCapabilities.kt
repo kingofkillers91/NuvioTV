@@ -161,11 +161,6 @@ object AndroidDeviceAudioCapabilities {
             .findDecoderForFormat(MediaFormat.createAudioFormat(mime, 48_000, 2)) != null
     }.getOrDefault(false)
 
-    internal fun hasVideoDecoder(mime: String): Boolean = runCatching {
-        MediaCodecList(MediaCodecList.REGULAR_CODECS)
-            .findDecoderForFormat(MediaFormat.createVideoFormat(mime, 1920, 1080)) != null
-    }.getOrDefault(false)
-
     private const val MIME_AC3 = "audio/ac3"
     private const val MIME_EAC3 = "audio/eac3"
     private const val MIME_DTS = "audio/vnd.dts"
@@ -238,7 +233,7 @@ object AndroidDeviceCapabilities {
         // current mode or resolution override, so it is safe to judge HDR against it.
         val hdrTypes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             runCatching {
-                display?.hdrCapabilities?.desiredSupportedHdrTypes?.mapNotNull { type ->
+                display?.hdrCapabilities?.supportedHdrTypes?.mapNotNull { type ->
                     when (type) {
                         android.view.Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION -> DeviceHdrTypes.DOLBY_VISION
                         android.view.Display.HdrCapabilities.HDR_TYPE_HDR10 -> DeviceHdrTypes.HDR10
@@ -252,10 +247,14 @@ object AndroidDeviceCapabilities {
         return DeviceCapabilities(
             audio = AndroidDeviceAudioCapabilities.capture(context),
             display = DeviceDisplayInfo(maxHeightPixels = maxHeight, currentHeightPixels = currentHeight, hdrTypes = hdrTypes),
-            av1Decoder = AndroidDeviceAudioCapabilities.hasVideoDecoder("video/av01") ||
-                AndroidDeviceAudioCapabilities.hasVideoDecoder("video/av1"),
-            hevcDecoder = AndroidDeviceAudioCapabilities.hasVideoDecoder("video/hevc"),
-            avcDecoder = AndroidDeviceCapabilities.hasVideoDecoder("video/avc")
+            av1Decoder = hasVideoDecoder("video/av01") || hasVideoDecoder("video/av1"),
+            hevcDecoder = hasVideoDecoder("video/hevc"),
+            avcDecoder = hasVideoDecoder("video/avc")
         )
     }
+
+    private fun hasVideoDecoder(mime: String): Boolean = runCatching {
+        MediaCodecList(MediaCodecList.REGULAR_CODECS)
+            .findDecoderForFormat(MediaFormat.createVideoFormat(mime, 1920, 1080)) != null
+    }.getOrDefault(false)
 }
