@@ -22,6 +22,8 @@ object DeviceAudioFormats {
     const val DTS_HD = "DTS_HD"
     const val DTS_UHD = "DTS_UHD"
     const val TRUEHD = "TRUEHD"
+    const val AAC = "AAC"
+    const val FLAC = "FLAC"
 
     val KNOWN_NON_ATMOS: Set<String> = setOf(AC3, EAC3, DTS, DTS_HD, DTS_UHD, TRUEHD)
 
@@ -35,6 +37,8 @@ object DeviceAudioFormats {
         DTS_HD, "DTSHD", "DTS_HD_MA", "DTS_X" -> DTS_HD
         DTS_UHD, "DTSUHD" -> DTS_UHD
         TRUEHD, "TRUE_HD", "DOLBY_TRUEHD" -> TRUEHD
+        AAC -> AAC
+        FLAC -> FLAC
         else -> null
     }
 
@@ -53,7 +57,9 @@ data class DeviceAudioCapabilities(
     val dts: Boolean = false,
     val dtsHd: Boolean = false,
     val dtsUhd: Boolean = false,
-    val trueHd: Boolean = false
+    val trueHd: Boolean = false,
+    val aac: Boolean = false,
+    val flac: Boolean = false
 ) {
     fun isPlayable(format: String): Boolean = when (DeviceAudioFormats.normalize(format)) {
         DeviceAudioFormats.AC3 -> ac3
@@ -62,6 +68,8 @@ data class DeviceAudioCapabilities(
         DeviceAudioFormats.DTS_HD -> dtsHd
         DeviceAudioFormats.DTS_UHD -> dtsUhd
         DeviceAudioFormats.TRUEHD -> trueHd
+        DeviceAudioFormats.AAC -> aac
+        DeviceAudioFormats.FLAC -> flac
         else -> true // Atmos alone and unknown tags never block playback here.
     }
 
@@ -89,7 +97,9 @@ object AndroidDeviceAudioCapabilities {
             dts = playable(C.ENCODING_DTS, MIME_DTS),
             dtsHd = playable(C.ENCODING_DTS_HD, MIME_DTS_HD),
             dtsUhd = C.ENCODING_DTS_UHD_P2 in passthrough,
-            trueHd = playable(C.ENCODING_DOLBY_TRUEHD, MIME_TRUEHD)
+            trueHd = playable(C.ENCODING_DOLBY_TRUEHD, MIME_TRUEHD),
+            aac = hasDecoder("audio/mp4a-latm") || hasDecoder("audio/aac"),
+            flac = hasDecoder("audio/flac")
         )
     }
 
@@ -113,15 +123,20 @@ object AndroidDeviceAudioCapabilities {
                     .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
                     .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MOVIE)
                     .build()
-                audioManager.getDirectProfilesForAttributes(attributes).forEach { encodings += it.encoding }
+                audioManager.getDirectProfilesForAttributes(attributes).forEach { encodings += it.format }
             }
         }
         return encodings
     }
 
-    private fun hasDecoder(mime: String): Boolean = runCatching {
+    internal fun hasDecoder(mime: String): Boolean = runCatching {
         MediaCodecList(MediaCodecList.REGULAR_CODECS)
             .findDecoderForFormat(MediaFormat.createAudioFormat(mime, 48_000, 2)) != null
+    }.getOrDefault(false)
+
+    internal fun hasVideoDecoder(mime: String): Boolean = runCatching {
+        MediaCodecList(MediaCodecList.REGULAR_CODECS)
+            .findDecoderForFormat(MediaFormat.createVideoFormat(mime, 1920, 1080)) != null
     }.getOrDefault(false)
 
     private const val MIME_AC3 = "audio/ac3"
@@ -129,4 +144,54 @@ object AndroidDeviceAudioCapabilities {
     private const val MIME_DTS = "audio/vnd.dts"
     private const val MIME_DTS_HD = "audio/vnd.dts.hd"
     private const val MIME_TRUEHD = "audio/true-hd"
+}
+
+/** Full device probe for [isFullyCompatible]: audio (cached), display panel, video decoders. */
+object AndroidDeviceCapabilities {
+    @Volatile private var cached: DeviceCapabilities? = null
+
+    fun capture(context: Context): DeviceCapabilities {
+        cached?.let { return it }
+        return synchronized(this) { cached ?: probe(context).also { cached = it } }
+    }
+
+    private fun probe(context: Context): DeviceCapabilities {
+        // Resolution is judged against panel CAPABILITY: the largest supported mode. The
+        // current mode may sit at a lower override (e.g. a 4K panel outputting 1080p);
+        // 4K streams still play there, downscaled. DisplayInfo/current mode would
+        // wrongly refuse every 4K badge on such a TV.
+        val display = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) context.display
+            else {
+                @Suppress("DEPRECATION")
+                (context.getSystemService(Context.WINDOW_SERVICE) as? android.view.WindowManager)?.defaultDisplay
+            }
+        }.getOrNull()
+        val modes = runCatching { display?.supportedModes?.toList().orEmpty() }.getOrDefault(emptyList())
+        val currentHeight = runCatching { display?.mode?.physicalHeight ?: 0 }.getOrDefault(0)
+        val maxHeight = modes.maxOfOrNull { it.physicalHeight } ?: currentHeight
+        // getHdrCapabilities reports what the panel advertises, independent of the
+        // current mode or resolution override, so it is safe to judge HDR against it.
+        val hdrTypes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching {
+                display?.hdrCapabilities?.desiredSupportedHdrTypes?.mapNotNull { type ->
+                    when (type) {
+                        android.view.Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION -> DeviceHdrTypes.DOLBY_VISION
+                        android.view.Display.HdrCapabilities.HDR_TYPE_HDR10 -> DeviceHdrTypes.HDR10
+                        android.view.Display.HdrCapabilities.HDR_TYPE_HLG -> DeviceHdrTypes.HLG
+                        android.view.Display.HdrCapabilities.HDR_TYPE_HDR10_PLUS -> DeviceHdrTypes.HDR10_PLUS
+                        else -> null
+                    }
+                }?.toSet().orEmpty()
+            }.getOrDefault(emptySet())
+        } else emptySet()
+        return DeviceCapabilities(
+            audio = AndroidDeviceAudioCapabilities.capture(context),
+            display = DeviceDisplayInfo(maxHeightPixels = maxHeight, currentHeightPixels = currentHeight, hdrTypes = hdrTypes),
+            av1Decoder = AndroidDeviceAudioCapabilities.hasVideoDecoder("video/av01") ||
+                AndroidDeviceAudioCapabilities.hasVideoDecoder("video/av1"),
+            hevcDecoder = AndroidDeviceAudioCapabilities.hasVideoDecoder("video/hevc"),
+            avcDecoder = AndroidDeviceCapabilities.hasVideoDecoder("video/avc")
+        )
+    }
 }

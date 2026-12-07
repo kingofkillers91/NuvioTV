@@ -1,9 +1,11 @@
 package com.nuvio.tv.core.streams
 
+import android.content.Context
 import com.nuvio.tv.data.local.StreamBadgeSettingsDataStore
 import com.nuvio.tv.domain.model.AddonStreams
 import com.nuvio.tv.domain.model.Stream
 import com.nuvio.tv.domain.model.StreamBadge
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -13,7 +15,9 @@ import javax.inject.Singleton
 
 @Singleton
 class StreamBadgePresentation @Inject constructor(
-    private val dataStore: StreamBadgeSettingsDataStore
+    private val dataStore: StreamBadgeSettingsDataStore,
+    /** Null in unit tests; on device it supplies the capability probe for the Plays here badge. */
+    @ApplicationContext private val context: Context? = null
 ) {
     private val badgeFilterCache = AtomicReference<Pair<StreamBadgeRules, List<CompiledStreamBadgeFilter>>?>()
 
@@ -32,23 +36,36 @@ class StreamBadgePresentation @Inject constructor(
             getBadgeFilters(dataStore.settings.first().rules).isNotEmpty()
         }
 
+    /** True when either imported filters or the device compatibility badge has work to do. */
+    fun hasBadgeWork(): Boolean = context != null
+
     fun apply(groups: List<AddonStreams>, rules: StreamBadgeRules): List<AddonStreams> {
         val filters = getBadgeFilters(rules)
-        if (filters.isEmpty()) return groups
+        val capabilities = context?.let { AndroidDeviceCapabilities.capture(it) }
+        if (filters.isEmpty() && capabilities == null) return groups
         val pool = badgeInstancePool.get()
         return groups.map { group ->
             group.copy(
                 streams = group.streams.map { stream ->
-                    val matchedBadges = StreamBadgeMatcher.matchedBadgesPooled(stream, filters, pool)
-                    if (matchedBadges.isEmpty()) {
+                    val matchedBadges = if (filters.isEmpty()) emptyList()
+                        else StreamBadgeMatcher.matchedBadgesPooled(stream, filters, pool)
+                    val playsHere = if (capabilities != null && isFullyCompatible(factsFor(stream), capabilities))
+                        listOf(playsHereBadge()) else emptyList()
+                    val allBadges = playsHere + matchedBadges
+                    if (allBadges.isEmpty()) {
                         stream
                     } else {
-                        stream.copy(badges = mergeBadges(stream.badges, matchedBadges, pool))
+                        stream.copy(badges = mergeBadges(stream.badges, allBadges, pool))
                     }
                 }
             )
         }
     }
+
+    /** The release-name facts a row proves compatibility from; filename first, then title and name. */
+    private fun factsFor(stream: Stream): StreamRankingFacts = StreamRankingFacts.parse(
+        listOfNotNull(stream.behaviorHints?.filename, stream.title, stream.name)
+            .joinToString(" ").ifEmpty { stream.description.orEmpty() })
 
     private fun getBadgeFilters(rules: StreamBadgeRules): List<CompiledStreamBadgeFilter> {
         // The settings flow hands out one rules instance per change, so the same

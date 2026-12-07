@@ -167,6 +167,7 @@ private object StreamReleaseParser {
     private val avc = token("avc|[xh][ ._-]?264|h264")
     private val av1 = token("av1")
     private val dv = token("dv|dovi|dolby[ ._-]?vision")
+    private val dv7 = token("dv7|dv[ ._-]?profile[ ._-]?7")
     private val hdr = token("hdr|hdr10|hdr10plus|hdr10\\+|hlg")
     private val hdrPlus = token("hdr10plus|hdr10\\+")
     private val sdr = token("sdr")
@@ -175,9 +176,10 @@ private object StreamReleaseParser {
     private val dtsHd = token("dts[ ._-]?(?:hd|x)")
     private val dtsUhd = token("dts[ ._-]?uhd")
     private val dts = token("dts")
-    private val ddp = token("ddp|e[ ._-]?ac3|dd\\+")
-    private val ac3 = token("ac3")
+    private val ddp = token("ddp|e[ ._-]?ac3|dd\\+|dolby[ ._-]?digital[ ._-]?plus")
+    private val ac3 = token("ac3|dolby[ ._-]?digital")
     private val aac = token("aac")
+    private val flac = token("flac")
     private val group = pattern("-((?:D-Z0N3)|[a-z0-9][a-z0-9._]{1,31})\\z")
     private val animeGroup = pattern("^\\[([a-z][a-z0-9 _-]{1,30})\\]")
     private val extension = pattern("\\.(?:mkv|mp4|m2ts|ts|nzb)\\z")
@@ -211,6 +213,7 @@ private object StreamReleaseParser {
         val hasDv = dv.has(text)
         val hasHdr = hdr.has(text)
         val visual = buildSet {
+            if (dv7.has(text)) add("DV7")
             if (hasDv) add(if (hasHdr) "HDR_DV" else "DV_ONLY")
             if (hasDv) add("DV")
             if (hasHdr) add("HDR")
@@ -228,6 +231,7 @@ private object StreamReleaseParser {
             }
             if (ddp.has(text)) add("DDP") else if (ac3.has(text)) add("AC3")
             if (aac.has(text)) add("AAC")
+            if (flac.has(text)) add("FLAC")
         }
         val suffix = group.matcher(text)
         val prefix = animeGroup.matcher(text)

@@ -245,7 +245,7 @@ class StreamScreenViewModel @Inject constructor(
         streamBadgePresentationJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.Default) {
             // Nothing can match without active filters, so skip rebuilding the
             // stream lists for every chunk.
-            if (!streamBadgePresentation.hasActiveFilters()) {
+            if (!streamBadgePresentation.hasActiveFilters() && !streamBadgePresentation.hasBadgeWork()) {
                 badgedAddonNames = badgedAddonNames + newGroups.map { it.addonName }.toSet()
                 return@launch
             }

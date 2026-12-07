@@ -7,6 +7,7 @@ import com.nuvio.tv.core.debrid.DebridStreamFormatter
 import com.nuvio.tv.core.network.NetworkResult
 import com.nuvio.tv.core.plugin.absoluteAnimeEpisodeNumber
 import com.nuvio.tv.core.streams.AndroidDeviceAudioCapabilities
+import com.nuvio.tv.core.streams.PLAYS_HERE_LABEL
 import com.nuvio.tv.core.streams.StreamRankingProfile
 import com.nuvio.tv.core.tmdb.TmdbService
 import com.nuvio.tv.core.util.parseRuntimeMinutes
@@ -974,6 +975,7 @@ class BuiltInUsenetService @Inject constructor(
          * null for any other badge, shown by its name.
          */
         fun badgeText(name: String): Pair<Int, Int?>? = when (name) {
+            PLAYS_HERE_LABEL -> R.string.stream_badge_plays_here to null
             UNAVAILABLE_LABEL -> R.string.usenet_badge_unavailable to null
             AVAILABLE_LABEL -> R.string.usenet_badge_available to null
             SEASON_PACK_LABEL -> R.string.usenet_badge_season_pack to null
