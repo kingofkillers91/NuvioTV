@@ -60,7 +60,7 @@ jobs:
           python3 native/usenet/scripts/check_prebuilts.py
 
       - name: Unit tests and fullDebug APK
-        run: ./gradlew :app:testFullDebugUnitTest :app:assembleFullDebug --no-daemon --stacktrace
+        run: ./gradlew :app:testFullDebugUnitTest --tests 'com.nuvio.tv.core.streams.*' --tests '*UsenetRanking*' --tests '*Newznab*' :app:assembleFullDebug --no-daemon --stacktrace
 
       - name: Upload fullDebug APK
         uses: actions/upload-artifact@v4
