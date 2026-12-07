@@ -233,7 +233,7 @@ object AndroidDeviceCapabilities {
         // current mode or resolution override, so it is safe to judge HDR against it.
         val hdrTypes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             runCatching {
-                display?.hdrCapabilities?.supportedHdrTypes?.mapNotNull { type ->
+                display?.hdrCapabilities?.supportedHdrTypes?.toList()?.mapNotNull { type ->
                     when (type) {
                         android.view.Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION -> DeviceHdrTypes.DOLBY_VISION
                         android.view.Display.HdrCapabilities.HDR_TYPE_HDR10 -> DeviceHdrTypes.HDR10
