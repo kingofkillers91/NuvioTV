@@ -122,7 +122,7 @@ class UsenetSourcesConfigServer(
             ok(json.encodeToString(UsenetRankingPhone.preview(input, UsenetRankingPhone.original(configuration.sort),
                 configuration.indexers.groupBy { it.name.lowercase(java.util.Locale.ROOT) }
                     .mapValues { (_, entries) -> entries.minOf { it.priority } },
-                undecodableAudioFormats()))
+                undecodableAudioFormats())))
         } catch (e: IllegalArgumentException) { invalidRanking(e) }
     }
 
