@@ -59,7 +59,8 @@ internal object UsenetRankingPhone {
                 StreamRankingSort(StreamRankingKey.SIZE))).distinctBy { it.key })
     }
     fun preview(request: RankingPreviewRequest, original: StreamRankingProfile,
-        indexerOrder: Map<String, Int> = emptyMap()): RankingPreview {
+        indexerOrder: Map<String, Int> = emptyMap(),
+        undecodableAudioFormats: Set<String> = emptySet()): RankingPreview {
         request.validate()
         val now = System.currentTimeMillis()
         val candidates = request.samples.mapIndexed { index, sample ->
@@ -71,7 +72,7 @@ internal object UsenetRankingPhone {
                 indexerOrder = indexerOrder[sample.indexer.lowercase(java.util.Locale.ROOT)] ?: Int.MAX_VALUE)
         }
         val profile = request.settings.profile() ?: original
-        val results = StreamRankingEngines.get(profile).rank(candidates, now)
+        val results = StreamRankingEngines.get(profile).rank(candidates, now, undecodableAudioFormats)
         val kept = results.map { it.candidate.value }.toSet()
         return RankingPreview(results.map { RankingPreviewRow(it.candidate.facts.title, it.score, it.tier, it.matches, it.overflow) },
             request.samples.mapIndexedNotNull { i, sample -> sample.title.takeIf { i !in kept } }, profile)

@@ -232,6 +232,15 @@ function rankingSettings() {
 }
 function rankingPresetDraft(selected) {
  const profile = rankingClone(rankingState.presets.find(p => p.id === selected).profile);
+ // The raw preset always contains "Prefer playable audio"; dropping it here when the
+ // box is unchecked keeps a preset switch (or language change) from resurrecting the
+ // rule into the draft — editing a rule then flips the preset to CUSTOM and saves
+ // that draft verbatim, where the checkbox is hidden and the rule could only be
+ // removed by hand. Re-checking and switching presets re-clones the raw preset, so
+ // the rule comes back.
+ if (!$('rankingPreferPlayableAudio').checked) {
+  profile.rules = profile.rules.filter(r => !r.unplayableAudio);
+ }
  const language = $('rankingPreferredLanguage').value;
  if (selected !== 'ORIGINAL' && language) {
   profile.preferredLanguages = [language];
@@ -240,6 +249,13 @@ function rankingPresetDraft(selected) {
  return profile;
 }
 $('rankingPreferredLanguage').onchange = () => {
+ if (!rankingState || ['ORIGINAL', 'CUSTOM'].includes($('rankingPreset').value)) return;
+ rankingDraft = rankingPresetDraft($('rankingPreset').value);
+ $('rankingDirty').textContent = rankingText.draft;
+ $('rankingResults').replaceChildren();
+ renderRanking();
+};
+$('rankingPreferPlayableAudio').onchange = () => {
  if (!rankingState || ['ORIGINAL', 'CUSTOM'].includes($('rankingPreset').value)) return;
  rankingDraft = rankingPresetDraft($('rankingPreset').value);
  $('rankingDirty').textContent = rankingText.draft;

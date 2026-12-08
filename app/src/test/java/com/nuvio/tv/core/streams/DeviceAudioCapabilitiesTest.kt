@@ -99,4 +99,76 @@ class DeviceAudioCapabilitiesTest {
         val legacy = Json.decodeFromString<StreamRankingSettings>("""{"preset":"BALANCED"}""")
         assertTrue(legacy.preferPlayableAudio)
     }
+
+    @Test fun `channel-suffixed audio is parsed, not missed`() {
+        assertEquals(setOf("DDP"), StreamRankingFacts.parse("Film.1080p.WEB-DL.DDP5.1.x265-GRP").audio)
+        assertEquals(setOf("DTS"), StreamRankingFacts.parse("Film.1080p.WEB-DL.DTS5.1.x264-GRP").audio)
+        assertEquals(setOf("TRUEHD"), StreamRankingFacts.parse("Film.2160p.BluRay.TrueHD7.1-GRP").audio)
+        assertEquals(setOf("AC3"), StreamRankingFacts.parse("Film.1080p.WEB-DL.AC35.1.x264-GRP").audio)
+        assertEquals(setOf("AAC"), StreamRankingFacts.parse("Film.1080p.WEB-DL.AAC2.0.x264-GRP").audio)
+        assertTrue("ATMOS" in StreamRankingFacts.parse("Film.2160p.WEB-DL.DDP5.1.Atmos.DV.HDR10.H.265-NTb").audio)
+        // A channel count is not a year: DDP5.1 still parses, and a bare year does not fake audio.
+        assertEquals(setOf("DDP"), StreamRankingFacts.parse("Film.2024.1080p.WEB-DL.DDP5.1-GRP").audio)
+    }
+
+    @Test fun `channel-suffixed DDP is demoted when E-AC3 is undecodable`() {
+        val audio = StreamRankingFacts.parse("Film.1080p.WEB-DL.DDP5.1.x265-GRP").audio
+        assertTrue(shouldDemoteUnplayableAudio(audio, setOf("EAC3")))
+        assertFalse(shouldDemoteUnplayableAudio(audio, setOf("DTS")))
+    }
+
+    @Test fun `DDP and a standalone AC3 track are both recorded`() {
+        assertEquals(setOf("DDP", "ATMOS", "AC3"),
+            StreamRankingFacts.parse("Film.1080p.WEB-DL.DDP.Atmos.AC3-GRP").audio)
+        // E-AC3 alone is DDP, not a second AC3 track.
+        assertEquals(setOf("DDP"), StreamRankingFacts.parse("Film.1080p.WEB-DL.E-AC3-GRP").audio)
+        assertEquals(setOf("DDP"), StreamRankingFacts.parse("Film.1080p.WEB-DL.Dolby.Digital.Plus-GRP").audio)
+        // Plain Dolby Digital is AC3.
+        assertEquals(setOf("AC3"), StreamRankingFacts.parse("Film.1080p.WEB-DL.Dolby.Digital-GRP").audio)
+    }
+
+    @Test fun `normalize handles the common release spellings`() {
+        assertEquals("EAC3", DeviceAudioFormats.normalize("DD+"))
+        assertEquals("EAC3", DeviceAudioFormats.normalize("DDPLUS"))
+        assertEquals("EAC3", DeviceAudioFormats.normalize("EAC-3"))
+        assertEquals("EAC3", DeviceAudioFormats.normalize("E-AC-3"))
+        assertEquals("AC3", DeviceAudioFormats.normalize("AC-3"))
+        assertEquals("DTS_HD", DeviceAudioFormats.normalize("DTS:X"))
+        assertEquals("DTS_HD", DeviceAudioFormats.normalize("DTS-HD.MA"))
+        assertFalse(DeviceAudioCapabilities().isPlayable("DD+"))
+        assertTrue(shouldDemoteUnplayableAudio(setOf("DD+"), setOf("EAC3")))
+    }
+
+    @Test fun `HLG and HDR10 get their own visual tokens`() {
+        val hlg = StreamRankingFacts.parse("Film.2160p.BluRay.HLG.HEVC.AAC-GRP").visual
+        assertTrue("HLG" in hlg)
+        assertFalse("HDR10" in hlg)
+        val hdr10 = StreamRankingFacts.parse("Film.2160p.BluRay.HDR10.HEVC.AAC-GRP").visual
+        assertTrue("HDR10" in hdr10)
+        assertFalse("HLG" in hdr10)
+    }
+
+    @Test fun `unplayable-audio rules with conditions are rejected, not silently ignored`() {
+        val rule = StreamRankingRule("Prefer playable audio", unplayableAudio = true,
+            conditions = listOf(StreamRankingCondition(StreamRankingField.RESOLUTION,
+                StreamRankingOperator.AT_LEAST, "2160")))
+        assertThrows(IllegalArgumentException::class.java) { rule.validate() }
+        assertThrows(IllegalArgumentException::class.java) {
+            StreamRankingProfile(rules = listOf(rule)).validate()
+        }
+    }
+
+    @Test fun `ranking preview demotes with the undecodable set`() {
+        val request = com.nuvio.tv.core.server.RankingPreviewRequest(
+            StreamRankingSettings(StreamRankingPreset.BALANCED),
+            listOf(com.nuvio.tv.core.server.RankingPreviewSample("Film.2160p.BluRay.DTS-GRP")))
+        val original = com.nuvio.tv.core.server.UsenetRankingPhone.original(
+            com.nuvio.tv.core.usenet.UsenetSort.QUALITY)
+        val withoutCaps = com.nuvio.tv.core.server.UsenetRankingPhone.preview(request, original)
+        assertFalse(withoutCaps.results.single().matches.contains("Prefer playable audio"))
+        val withCaps = com.nuvio.tv.core.server.UsenetRankingPhone.preview(
+            request, original, undecodableAudioFormats = setOf("DTS"))
+        assertEquals(-1000, withCaps.results.single().score)
+        assertTrue(withCaps.results.single().matches.contains("Prefer playable audio"))
+    }
 }

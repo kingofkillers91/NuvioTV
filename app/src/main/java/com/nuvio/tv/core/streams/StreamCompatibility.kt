@@ -71,8 +71,14 @@ fun isFullyCompatible(facts: StreamRankingFacts, caps: DeviceCapabilities): Bool
     val namesDv = facts.visual.any { it in setOf("DV", "HDR_DV", "DV_ONLY") }
     if (namesDv && DeviceHdrTypes.DOLBY_VISION !in hdr) return false
     if ("HDR10_PLUS" in facts.visual && DeviceHdrTypes.HDR10_PLUS !in hdr) return false
+    // HLG and HDR10 are distinct formats: HLG was folded into generic "HDR" by the
+    // parser, so an HLG-only panel was refused the badge while an HDR10-only panel
+    // wrongly got it. Each named format needs its own panel support.
+    if ("HLG" in facts.visual && DeviceHdrTypes.HLG !in hdr) return false
+    if ("HDR10" in facts.visual && hdr.none { it == DeviceHdrTypes.HDR10 || it == DeviceHdrTypes.HDR10_PLUS }) return false
     if ("HDR" in facts.visual && !namesDv && "HDR10_PLUS" !in facts.visual &&
-        hdr.none { it == DeviceHdrTypes.HDR10 || it == DeviceHdrTypes.HDR10_PLUS }) return false
+        "HLG" !in facts.visual && "HDR10" !in facts.visual &&
+        hdr.none { it == DeviceHdrTypes.HDR10 || it == DeviceHdrTypes.HDR10_PLUS || it == DeviceHdrTypes.HLG }) return false
 
     // Video codec: a stated codec needs a decoder; unknown codec never badges.
     return when (facts.codec.uppercase(Locale.ROOT)) {

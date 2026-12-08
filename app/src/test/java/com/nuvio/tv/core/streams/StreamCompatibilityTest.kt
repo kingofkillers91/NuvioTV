@@ -53,6 +53,19 @@ class StreamCompatibilityTest {
         assertTrue(isFullyCompatible(facts("Film.2024.1080p.WEB-DL.HDR10+.HEVC.AAC-GRP"), hdr10Plus))
     }
 
+    @Test fun `HLG needs an HLG panel, not just any HDR panel`() {
+        val hlgOnly = caps(hdrTypes = setOf(DeviceHdrTypes.HLG))
+        assertTrue(isFullyCompatible(facts("Film.2024.1080p.WEB-DL.HLG.HEVC.AAC-GRP"), hlgOnly))
+        val hdr10Only = caps(hdrTypes = setOf(DeviceHdrTypes.HDR10))
+        assertFalse(isFullyCompatible(facts("Film.2024.1080p.WEB-DL.HLG.HEVC.AAC-GRP"), hdr10Only))
+        // And HDR10 needs HDR10, not HLG alone.
+        assertFalse(isFullyCompatible(facts("Film.2024.1080p.WEB-DL.HDR10.HEVC.AAC-GRP"), hlgOnly))
+        assertTrue(isFullyCompatible(facts("Film.2024.1080p.WEB-DL.HDR10.HEVC.AAC-GRP"), hdr10Only))
+        // A bare HDR label passes on an HLG-only panel, but not on an SDR panel.
+        assertTrue(isFullyCompatible(facts("Film.2024.1080p.WEB-DL.HDR.HEVC.AAC-GRP"), hlgOnly))
+        assertFalse(isFullyCompatible(facts("Film.2024.1080p.WEB-DL.HDR.HEVC.AAC-GRP"), caps()))
+    }
+
     @Test fun `unknown and blank facts are never compatible`() {
         assertFalse(isFullyCompatible(facts(""), caps()))
         assertFalse(isFullyCompatible(facts("Unlabelled release"), caps()))

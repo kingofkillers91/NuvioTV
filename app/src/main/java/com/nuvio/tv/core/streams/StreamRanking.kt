@@ -111,8 +111,12 @@ data class StreamRankingProfile(
     fun validate() {
         require(name.isNotBlank() && name.length <= 80) { "Each rule needs a name of at most 80 characters" }
         require(score in -10000..10000) { "Rule scores must be between -10000 and 10000" }
-        require(if (unplayableAudio) conditions.size <= 8 else conditions.size in 1..8) {
-            "Each rule needs 1–8 conditions"
+        // An unplayable-audio rule matches by device capability instead of conditions
+        // (see Rule.matches); conditions on one were silently ignored, so they are
+        // rejected here rather than accepted and dropped.
+        require(if (unplayableAudio) conditions.isEmpty() else conditions.size in 1..8) {
+            if (unplayableAudio) "Unplayable-audio rules match by device capability and need no conditions"
+            else "Each rule needs 1–8 conditions"
         }
         require(minimumRemaining in 0..200) { "Minimum remaining results must be between 0 and 200" }
         conditions.forEach { it.validate() }
@@ -153,6 +157,15 @@ data class StreamRankingFacts(
 private object StreamReleaseParser {
     private fun pattern(value: String) = NativePattern.compile(value, NativePattern.CASE_INSENSITIVE)
     private fun token(value: String) = pattern("(?:^|[^a-z0-9])(?:$value)(?:\\z|[^a-z0-9])")
+    /**
+     * Like [token], but a channel count may follow the codec without a separator, as in
+     * DDP5.1, DTS5.1, TrueHD7.1 or AAC2.0 — the commonest WEB-DL spelling. Without this
+     * the trailing digit looks like part of the next word and the codec is missed entirely.
+     * The suffix is a single channel count ([1-9], optionally ".0"/".1"/".2"); a longer
+     * number (a year, "2024") does not match, so the codec still needs its boundary.
+     */
+    private fun audioToken(value: String) =
+        pattern("(?:^|[^a-z0-9])(?:$value)(?:[ ._-]?[1-9](?:\\.[0-9])?)?(?:\\z|[^a-z0-9])")
     private val resolution = pattern("(?:^|[^0-9])(2160|1440|1080|720|576|480|360)p?(?:\\z|[^0-9])")
     private val uhd = token("4k|uhd")
     private val remux = token("remux")
@@ -169,17 +182,18 @@ private object StreamReleaseParser {
     private val dv = token("dv|dovi|dolby[ ._-]?vision")
     private val dv7 = token("dv7|dv[ ._-]?profile[ ._-]?7")
     private val hdr = token("hdr|hdr10|hdr10plus|hdr10\\+|hlg")
+    private val hdr10 = token("hdr10|hdr10plus|hdr10\\+")
+    private val hlg = token("hlg")
     private val hdrPlus = token("hdr10plus|hdr10\\+")
     private val sdr = token("sdr")
-    private val atmos = token("atmos")
-    private val trueHd = token("true[ ._-]?hd")
-    private val dtsHd = token("dts[ ._-]?(?:hd|x)")
-    private val dtsUhd = token("dts[ ._-]?uhd")
-    private val dts = token("dts")
-    private val ddp = token("ddp|e[ ._-]?ac3|dd\\+|dolby[ ._-]?digital[ ._-]?plus")
-    private val ac3 = token("ac3|dolby[ ._-]?digital")
-    private val aac = token("aac")
-    private val flac = token("flac")
+    private val atmos = audioToken("atmos")
+    private val trueHd = audioToken("true[ ._-]?hd")
+    private val dtsHd = audioToken("dts[ ._-]?(?:hd|x)")
+    private val dtsUhd = audioToken("dts[ ._-]?uhd")
+    private val dts = audioToken("dts")
+    private val ddp = audioToken("ddp|e[ ._-]?ac3|dd\\+|dolby[ ._-]?digital[ ._-]?plus")
+    private val aac = audioToken("aac")
+    private val flac = audioToken("flac")
     private val group = pattern("-((?:D-Z0N3)|[a-z0-9][a-z0-9._]{1,31})\\z")
     private val animeGroup = pattern("^\\[([a-z][a-z0-9 _-]{1,30})\\]")
     private val extension = pattern("\\.(?:mkv|mp4|m2ts|ts|nzb)\\z")
@@ -193,6 +207,27 @@ private object StreamReleaseParser {
         "dual" to token("dual|dual[ ._-]?audio")
     )
     private fun NativePattern.has(text: String) = matcher(text).find()
+    /**
+     * A standalone AC3 track: "AC3" or "Dolby Digital", with an optional channel suffix,
+     * but not the "AC3" inside "E-AC3"/"EAC3" (that is E-AC3/DDP) and not "Dolby Digital"
+     * when it is followed by "Plus" (that is DDP). The old `else if` dropped a real AC3
+     * track whenever DDP was also named, e.g. "DDP.Atmos.AC3".
+     */
+    private val standaloneAc3Pattern =
+        pattern("(?:^|[^a-z0-9])(ac3|dolby[ ._-]?digital(?![ ._-]?plus))(?:[ ._-]?[1-9](?:\\.[0-9])?)?(?:\\z|[^a-z0-9])")
+    private fun hasStandaloneAc3(text: String): Boolean {
+        val matcher = standaloneAc3Pattern.matcher(text)
+        while (matcher.find()) {
+            if (!matcher.group(1).equals("ac3", ignoreCase = true)) return true
+            // Skip the "AC3" in E-AC3 / EAC3 / "E AC3": it is the DDP codec, not a second track.
+            val before = text.substring(0, matcher.start(1))
+            val eAc3 = before.endsWith("e", ignoreCase = true) ||
+                (before.length >= 2 && before[before.length - 2].equals('e', ignoreCase = true) &&
+                    before.last() in " ._-")
+            if (!eAc3) return true
+        }
+        return false
+    }
     fun languages(title: String): Set<String> = languagePatterns.filterValues { it.has(title) }.keys.toSet()
     fun parse(title: String): StreamRankingFacts {
         // Bound custom/indexer input before applying even linear-time matchers.
@@ -217,6 +252,8 @@ private object StreamReleaseParser {
             if (hasDv) add(if (hasHdr) "HDR_DV" else "DV_ONLY")
             if (hasDv) add("DV")
             if (hasHdr) add("HDR")
+            if (hdr10.has(text)) add("HDR10")
+            if (hlg.has(text)) add("HLG")
             if (hdrPlus.has(text)) add("HDR10_PLUS")
             if (sdr.has(text)) add("SDR")
             if (!hasDv && !hasHdr) add("NO_HDR_LABEL")
@@ -229,7 +266,8 @@ private object StreamReleaseParser {
                 dtsHd.has(text) -> add("DTS_HD")
                 dts.has(text) -> add("DTS")
             }
-            if (ddp.has(text)) add("DDP") else if (ac3.has(text)) add("AC3")
+            if (ddp.has(text)) add("DDP")
+            if (hasStandaloneAc3(text)) add("AC3")
             if (aac.has(text)) add("AAC")
             if (flac.has(text)) add("FLAC")
         }

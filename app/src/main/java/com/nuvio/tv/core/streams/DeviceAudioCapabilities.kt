@@ -38,10 +38,12 @@ object DeviceAudioFormats {
 
     /** The known non-Atmos format [format] names, or null for Atmos and anything unknown. */
     fun normalize(format: String): String? = when (
-        format.trim().uppercase(Locale.ROOT).replace('-', '_').replace(' ', '_')
+        format.trim().uppercase(Locale.ROOT)
+            .replace('-', '_').replace(' ', '_').replace('.', '_').replace(':', '_')
+            .replace("+", "_PLUS")
     ) {
-        AC3, "DD", "DOLBY_DIGITAL" -> AC3
-        EAC3, "E_AC3", "DDP", "DD_PLUS", "DOLBY_DIGITAL_PLUS" -> EAC3
+        AC3, "DD", "AC_3", "DOLBY_DIGITAL" -> AC3
+        EAC3, "E_AC3", "EAC_3", "E_AC_3", "DDP", "DD_PLUS", "DDPLUS", "DOLBY_DIGITAL_PLUS" -> EAC3
         DTS -> DTS
         DTS_HD, "DTSHD", "DTS_HD_MA", "DTS_X" -> DTS_HD
         DTS_UHD, "DTSUHD" -> DTS_UHD
@@ -107,11 +109,11 @@ object AndroidDeviceAudioCapabilities {
     private fun probe(context: Context): DeviceAudioCapabilities {
         // Fire OS evidence: on sets like the AFTANNA0, encoded_surround_output=0 and
         // firetv_hdmi_dolby_passthrough_available=0 mean nothing is bitstreamed to the
-        // soundbar; the TV/mpv decode to PCM instead. Explicit evidence that encoded
-        // output is off drops passthrough claims below — software decoding still counts.
-        // Absent keys (non-Fire devices) leave the probed passthrough untouched.
+        // soundbar; the TV decodes to PCM instead. Explicit evidence from either flag
+        // that encoded output is off drops passthrough claims below. Absent keys
+        // (non-Fire devices) leave the probed passthrough untouched.
         val fireOs = FireOsAudioSettingsReader.read(context)
-        val passthrough = if (fireOs.encodedSurroundOutput == false) emptySet() else passthroughEncodings(context)
+        val passthrough = if (fireOs.encodedSurroundOutput == false || fireOs.dolbyPassthroughAvailable == false) emptySet() else passthroughEncodings(context)
         fun playable(encoding: Int, mime: String) =
             encoding in passthrough || hasDecoder(mime)
 
@@ -124,9 +126,13 @@ object AndroidDeviceAudioCapabilities {
             trueHd = playable(C.ENCODING_DOLBY_TRUEHD, MIME_TRUEHD),
             aac = hasDecoder("audio/mp4a-latm") || hasDecoder("audio/aac"),
             flac = hasDecoder("audio/flac"),
-            // mpv/ffmpeg software decoding: DTS/TrueHD still produce sound on this
-            // hardware class even with no platform decoder and no passthrough.
-            softwareDecodableFormats = DeviceAudioFormats.FFMPEG_SOFTWARE_DECODABLE
+            // No software decoding here: mpv/ffmpeg only decodes when mpv is the active
+            // player engine, and the default engine is ExoPlayer (mpv is opt-in, or AUTO
+            // for anime). This probe does not know the engine, so claiming ffmpeg
+            // decoding unconditionally made every format "playable", undecodableFormats()
+            // always empty, and the "Prefer playable audio" demotion dead in production.
+            // Callers that know mpv is in use can set softwareDecodableFormats explicitly.
+            softwareDecodableFormats = emptySet()
         )
     }
 
