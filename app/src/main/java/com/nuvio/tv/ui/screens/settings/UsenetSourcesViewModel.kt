@@ -12,6 +12,7 @@ import com.nuvio.tv.core.server.DeviceIpAddress
 import com.nuvio.tv.core.server.UsenetPhoneSetup
 import com.nuvio.tv.core.server.UsenetSourcesConfigServer
 import com.nuvio.tv.core.server.UsenetSourcesWebPage
+import com.nuvio.tv.core.streams.AndroidDeviceAudioCapabilities
 import com.nuvio.tv.core.usenet.IndexerCounts
 import com.nuvio.tv.core.usenet.IndexerStatus
 import com.nuvio.tv.core.usenet.NewznabClient
@@ -238,7 +239,8 @@ class UsenetSourcesViewModel @Inject constructor(
             setup = PhoneSetup(current.profileId),
             page = { UsenetSourcesWebPage.html(localized) },
             text = localized::getString,
-            logo = { logo }
+            logo = { logo },
+            undecodableAudioFormats = { AndroidDeviceAudioCapabilities.capture(context).undecodableFormats() }
         ) ?: return toast(R.string.error_server_ports_unavailable)
         phoneServer = server
         val url = "http://$ip:${server.listeningPort}/?t=${server.token}" +

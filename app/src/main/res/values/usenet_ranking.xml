@@ -13,6 +13,8 @@
     <string name="usenet_ranking_language">Preferred language</string>
     <string name="usenet_ranking_language_hint">Prefer releases labelled with this audio language before quality and size. Other and unlabelled releases remain available. Applies to native Usenet only.</string>
     <string name="usenet_ranking_any_language">No language preference</string>
+    <string name="usenet_ranking_prefer_playable_audio">Prefer playable audio</string>
+    <string name="usenet_ranking_prefer_playable_audio_hint">Demote releases whose named audio (such as DTS or TrueHD) this TV cannot output or decode. Releases without a named audio format stay where they are.</string>
     <string name="usenet_ranking_multi_audio">Multiple audio languages</string>
     <string name="usenet_ranking_dual_audio">Dual audio</string>
     <string name="usenet_ranking_custom">Custom profile</string>

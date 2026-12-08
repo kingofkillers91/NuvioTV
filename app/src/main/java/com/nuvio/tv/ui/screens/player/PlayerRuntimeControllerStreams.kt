@@ -46,7 +46,7 @@ internal fun PlayerRuntimeController.scheduleSourceBadgeApplication() {
         val allNewStreams = newAddons.flatMap { addonName ->
             _uiState.value.sourceAllStreams.filter { it.addonName == addonName }
         }
-        if (allNewStreams.isEmpty() || !streamBadgePresentation.hasActiveFilters()) {
+        if (allNewStreams.isEmpty() || (!streamBadgePresentation.hasActiveFilters() && !streamBadgePresentation.hasBadgeWork())) {
             sourceBadgedAddonNames = sourceBadgedAddonNames + newAddons.toSet()
             return@launch
         }

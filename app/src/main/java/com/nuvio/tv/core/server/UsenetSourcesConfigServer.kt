@@ -38,7 +38,11 @@ class UsenetSourcesConfigServer(
     private val page: () -> String,
     private val text: (Int) -> String,
     private val logo: () -> ByteArray? = { null },
-    port: Int = 8100
+    port: Int = 8100,
+    /** Audio formats this device cannot decode, for the ranking preview — without it
+     * the preview scored unplayable-audio releases at full marks while the real list
+     * demoted them by −1000. A supplier, so the probe runs per preview, not per server. */
+    private val undecodableAudioFormats: () -> Set<String> = { emptySet() }
 ) : NanoHTTPD(port) {
     val token: String = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -117,7 +121,8 @@ class UsenetSourcesConfigServer(
         return try {
             ok(json.encodeToString(UsenetRankingPhone.preview(input, UsenetRankingPhone.original(configuration.sort),
                 configuration.indexers.groupBy { it.name.lowercase(java.util.Locale.ROOT) }
-                    .mapValues { (_, entries) -> entries.minOf { it.priority } })))
+                    .mapValues { (_, entries) -> entries.minOf { it.priority } },
+                undecodableAudioFormats())))
         } catch (e: IllegalArgumentException) { invalidRanking(e) }
     }
 
@@ -207,11 +212,12 @@ class UsenetSourcesConfigServer(
             text: (Int) -> String,
             logo: () -> ByteArray? = { null },
             startPort: Int = 8100,
-            maxAttempts: Int = 10
+            maxAttempts: Int = 10,
+            undecodableAudioFormats: () -> Set<String> = { emptySet() }
         ): UsenetSourcesConfigServer? {
             for (port in startPort until startPort + maxAttempts) {
                 try {
-                    return UsenetSourcesConfigServer(setup, page, text, logo, port).apply { start(SOCKET_READ_TIMEOUT, false) }
+                    return UsenetSourcesConfigServer(setup, page, text, logo, port, undecodableAudioFormats).apply { start(SOCKET_READ_TIMEOUT, false) }
                 } catch (_: Exception) {
                     // Port in use, try the next one.
                 }

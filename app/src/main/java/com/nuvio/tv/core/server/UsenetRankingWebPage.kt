@@ -41,6 +41,8 @@ internal object UsenetRankingWebPage {
             <label for="rankingPreferredLanguage">${s(R.string.usenet_ranking_language)}</label>
             <select id="rankingPreferredLanguage"></select>
             <p class="ranking-note">${s(R.string.usenet_ranking_language_hint)}</p>
+            <label><input type="checkbox" id="rankingPreferPlayableAudio"> ${s(R.string.usenet_ranking_prefer_playable_audio)}</label>
+            <p class="ranking-note">${s(R.string.usenet_ranking_prefer_playable_audio_hint)}</p>
           </div>
           <div class="ranking-savebar">
             <div id="rankingDirty" role="status" aria-live="polite"></div>
@@ -209,6 +211,7 @@ async function loadRanking() {
  rankingCustomDraft = rankingState.settings.custom ? rankingClone(rankingState.settings.custom) : null;
  $('rankingPreferredLanguage').innerHTML = rankingState.languages.map(l => '<option value="' + l.code + '">' + escapeHtml(l.name) + '</option>').join('');
  $('rankingPreferredLanguage').value = rankingState.settings.preferredLanguage;
+ $('rankingPreferPlayableAudio').checked = rankingState.settings.preferPlayableAudio !== false;
  $('rankingPreset').innerHTML = rankingState.presets.map(p => '<option value="' + p.id + '">' + escapeHtml(p.name) + '</option>').join('') + '<option value="CUSTOM">' + escapeHtml(rankingText.custom) + '</option>';
  $('rankingPreset').value = rankingState.settings.preset;
  $('rankingDirty').textContent = '';
@@ -224,10 +227,20 @@ function markRankingDraft() {
 function rankingSettings() {
  if (!rankingState) throw new Error(rankingText.invalid);
  return { preset: $('rankingPreset').value, custom: $('rankingPreset').value === 'CUSTOM' ? rankingClone(rankingDraft) : rankingState.settings.custom,
-  preferredLanguage: $('rankingPreferredLanguage').value };
+  preferredLanguage: $('rankingPreferredLanguage').value,
+  preferPlayableAudio: $('rankingPreferPlayableAudio').checked };
 }
 function rankingPresetDraft(selected) {
  const profile = rankingClone(rankingState.presets.find(p => p.id === selected).profile);
+ // The raw preset always contains "Prefer playable audio"; dropping it here when the
+ // box is unchecked keeps a preset switch (or language change) from resurrecting the
+ // rule into the draft — editing a rule then flips the preset to CUSTOM and saves
+ // that draft verbatim, where the checkbox is hidden and the rule could only be
+ // removed by hand. Re-checking and switching presets re-clones the raw preset, so
+ // the rule comes back.
+ if (!$('rankingPreferPlayableAudio').checked) {
+  profile.rules = profile.rules.filter(r => !r.unplayableAudio);
+ }
  const language = $('rankingPreferredLanguage').value;
  if (selected !== 'ORIGINAL' && language) {
   profile.preferredLanguages = [language];
@@ -236,6 +249,13 @@ function rankingPresetDraft(selected) {
  return profile;
 }
 $('rankingPreferredLanguage').onchange = () => {
+ if (!rankingState || ['ORIGINAL', 'CUSTOM'].includes($('rankingPreset').value)) return;
+ rankingDraft = rankingPresetDraft($('rankingPreset').value);
+ $('rankingDirty').textContent = rankingText.draft;
+ $('rankingResults').replaceChildren();
+ renderRanking();
+};
+$('rankingPreferPlayableAudio').onchange = () => {
  if (!rankingState || ['ORIGINAL', 'CUSTOM'].includes($('rankingPreset').value)) return;
  rankingDraft = rankingPresetDraft($('rankingPreset').value);
  $('rankingDirty').textContent = rankingText.draft;
